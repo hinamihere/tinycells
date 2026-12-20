@@ -24,6 +24,8 @@ typedef struct {
 } Cell;
 
 static Cell grid[MAX_ROWS][MAX_COLS];
+static int used_rows;           /* rows 0..used_rows-1 may hold data */
+static int used_cols;
 
 /* ---- small helpers --------------------------------------------------- */
 
@@ -91,6 +93,88 @@ static int parse_ref(const char **pp, int *row, int *col)
     *row = (int)r - 1;
     *col = (int)c - 1;
     return 1;
+}
+
+/* True if the whole string is a plain decimal number. */
+static int is_number(const char *s, double *value)
+{
+    const char *q;
+    char *end;
+
+    for (q = s; *q; q++) {
+        if (!strchr("0123456789+-.eE", *q))
+            return 0;
+    }
+    *value = strtod(s, &end);
+    return end != s && *end == '\0';
+}
+
+/* ---- grid access ----------------------------------------------------- */
+
+/*
+ * Set a cell from raw input. Empty or NULL text clears the cell.
+ * Returns 0 on success, 1 if the cell is outside the grid,
+ * 2 if memory ran out (the cell is left unchanged).
+ */
+static int sheet_set(int row, int col, const char *text)
+{
+    Cell *cell;
+    char *copy = NULL;
+    double value = 0.0;
+    cell_type type = CELL_EMPTY;
+
+    if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS)
+        return 1;
+    if (text && *text) {
+        copy = dup_str(text);
+        if (!copy)
+            return 2;
+        if (*text == '=')
+            type = CELL_FORMULA;
+        else if (is_number(text, &value))
+            type = CELL_NUMBER;
+        else
+            type = CELL_TEXT;
+    }
+    cell = &grid[row][col];
+    free(cell->src);
+    cell->src = copy;
+    cell->type = type;
+    cell->value = value;
+    if (type != CELL_EMPTY) {
+        if (row >= used_rows)
+            used_rows = row + 1;
+        if (col >= used_cols)
+            used_cols = col + 1;
+    }
+    return 0;
+}
+
+/* Read-only view of a cell, or NULL if it is outside the grid. */
+static const Cell *sheet_get(int row, int col)
+{
+    if (row < 0 || row >= MAX_ROWS || col < 0 || col >= MAX_COLS)
+        return NULL;
+    return &grid[row][col];
+}
+
+/* Empty the whole grid and free its memory. */
+static void sheet_clear(void)
+{
+    int r, c;
+    Cell *cell;
+
+    for (r = 0; r < used_rows; r++) {
+        for (c = 0; c < used_cols; c++) {
+            cell = &grid[r][c];
+            free(cell->src);
+            cell->src = NULL;
+            cell->type = CELL_EMPTY;
+            cell->value = 0.0;
+        }
+    }
+    used_rows = 0;
+    used_cols = 0;
 }
 
 int main(void)
