@@ -277,11 +277,107 @@ static double ref_value(Parser *ps, int row, int col)
     }
 }
 
+/* Read a reference inside a formula. Returns 0 and sets an error if bad. */
+static int parse_cell(Parser *ps, int *row, int *col)
+{
+    int kind;
+
+    skip_ws(ps);
+    kind = parse_ref(&ps->p, row, col);
+    if (kind == 0)
+        set_err(ps, ERR_PARSE);
+    else if (kind < 0)
+        set_err(ps, ERR_REF);
+    return kind == 1;
+}
+
+/* SUM, AVG, MIN, MAX. ps->p is at the '(' after the name. */
+static double range_func(Parser *ps, const char *name)
+{
+    enum { FN_SUM, FN_AVG, FN_MIN, FN_MAX };
+    int fn, r1, c1, r2, c2, r, c, tmp, err;
+    int count = 0;
+    double acc = 0.0;
+    const Cell *cell;
+
+    if (ci_equal(name, "SUM"))
+        fn = FN_SUM;
+    else if (ci_equal(name, "AVG") || ci_equal(name, "AVERAGE"))
+        fn = FN_AVG;
+    else if (ci_equal(name, "MIN"))
+        fn = FN_MIN;
+    else if (ci_equal(name, "MAX"))
+        fn = FN_MAX;
+    else {
+        set_err(ps, ERR_PARSE);
+        return 0.0;
+    }
+
+    ps->p++;    /* '(' */
+    if (!parse_cell(ps, &r1, &c1))
+        return 0.0;
+    r2 = r1;
+    c2 = c1;
+    skip_ws(ps);
+    if (*ps->p == ':') {
+        ps->p++;
+        if (!parse_cell(ps, &r2, &c2))
+            return 0.0;
+        skip_ws(ps);
+    }
+    if (*ps->p != ')') {
+        set_err(ps, ERR_PARSE);
+        return 0.0;
+    }
+    ps->p++;
+
+    if (r1 > r2) { tmp = r1; r1 = r2; r2 = tmp; }
+    if (c1 > c2) { tmp = c1; c1 = c2; c2 = tmp; }
+    /* cells beyond the used area are empty, so there is no need to visit */
+    if (r2 >= used_rows) r2 = used_rows - 1;
+    if (c2 >= used_cols) c2 = used_cols - 1;
+
+    for (r = r1; r <= r2; r++) {
+        for (c = c1; c <= c2; c++) {
+            cell = &grid[r][c];
+            if (cell->type == CELL_FORMULA) {
+                err = eval_formula(r, c);
+                if (err) {
+                    set_err(ps, err);
+                    return 0.0;
+                }
+            } else if (cell->type != CELL_NUMBER) {
+                continue;   /* text and empty cells are skipped */
+            }
+            if (count == 0)
+                acc = cell->value;
+            else if (fn == FN_SUM || fn == FN_AVG)
+                acc += cell->value;
+            else if (fn == FN_MIN && cell->value < acc)
+                acc = cell->value;
+            else if (fn == FN_MAX && cell->value > acc)
+                acc = cell->value;
+            count++;
+        }
+    }
+
+    if (fn == FN_AVG) {
+        if (count == 0) {
+            set_err(ps, ERR_DIV0);
+            return 0.0;
+        }
+        return acc / count;
+    }
+    return acc;
+}
+
 static double parse_factor(Parser *ps)
 {
+    char name[16];
     char *end;
+    const char *q;
     double value = 0.0;
-    int row, col, kind;
+    int row, col, kind, n;
 
     skip_ws(ps);
     if (ps->err)
@@ -319,6 +415,21 @@ static double parse_factor(Parser *ps)
         if (kind < 0) {
             set_err(ps, ERR_REF);
             return 0.0;
+        }
+        /* not a reference, so it must be a function name */
+        n = 0;
+        q = ps->p;
+        while (isalpha((unsigned char)*q)) {
+            if (n < (int)sizeof(name) - 1)
+                name[n++] = *q;
+            q++;
+        }
+        name[n] = '\0';
+        while (*q == ' ' || *q == '\t')
+            q++;
+        if (*q == '(') {
+            ps->p = q;
+            return range_func(ps, name);
         }
     }
 
