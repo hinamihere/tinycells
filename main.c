@@ -31,6 +31,7 @@ typedef struct {
     char *src;      /* what the user typed; NULL when empty */
     cell_type type;
     int err;        /* ERR_* code for a formula result */
+    int state;      /* formula evaluation: 0 = not done, 1 = running, 2 = done */
 } Cell;
 
 typedef struct {
@@ -171,6 +172,7 @@ static int sheet_set(int row, int col, const char *text)
     cell->type = type;
     cell->value = value;
     cell->err = ERR_NONE;
+    cell->state = 0;
     if (type != CELL_EMPTY) {
         if (row >= used_rows)
             used_rows = row + 1;
@@ -202,6 +204,7 @@ static void sheet_clear(void)
             cell->type = CELL_EMPTY;
             cell->value = 0.0;
             cell->err = ERR_NONE;
+            cell->state = 0;
         }
     }
     used_rows = 0;
@@ -222,10 +225,59 @@ static void skip_ws(Parser *ps)
         ps->p++;
 }
 
+/* Make sure a formula cell is evaluated. Returns its ERR_* code. */
+static int eval_formula(int row, int col)
+{
+    Cell *cell = &grid[row][col];
+    Parser ps;
+    double value;
+
+    if (cell->state == 2)
+        return cell->err;
+
+    cell->state = 1;
+    ps.p = cell->src + 1;   /* skip the '=' */
+    ps.err = ERR_NONE;
+    value = parse_expr(&ps);
+    skip_ws(&ps);
+    if (*ps.p != '\0')
+        set_err(&ps, ERR_PARSE);
+
+    cell->err = ps.err;
+    cell->value = ps.err ? 0.0 : value;
+    cell->state = 2;
+    return cell->err;
+}
+
+/* Value of a cell used directly in arithmetic. */
+static double ref_value(Parser *ps, int row, int col)
+{
+    const Cell *cell = &grid[row][col];
+    int err;
+
+    switch (cell->type) {
+    case CELL_NUMBER:
+        return cell->value;
+    case CELL_TEXT:
+        set_err(ps, ERR_VALUE);
+        return 0.0;
+    case CELL_FORMULA:
+        err = eval_formula(row, col);
+        if (err) {
+            set_err(ps, err);
+            return 0.0;
+        }
+        return cell->value;
+    default:
+        return 0.0;     /* empty counts as 0 */
+    }
+}
+
 static double parse_factor(Parser *ps)
 {
     char *end;
     double value = 0.0;
+    int row, col, kind;
 
     skip_ws(ps);
     if (ps->err)
@@ -254,6 +306,16 @@ static double parse_factor(Parser *ps)
             set_err(ps, ERR_PARSE);
         ps->p = end;
         return value;
+    }
+
+    if (isalpha((unsigned char)*ps->p)) {
+        kind = parse_ref(&ps->p, &row, &col);
+        if (kind == 1)
+            return ref_value(ps, row, col);
+        if (kind < 0) {
+            set_err(ps, ERR_REF);
+            return 0.0;
+        }
     }
 
     set_err(ps, ERR_PARSE);
