@@ -17,10 +17,20 @@ typedef enum {
     CELL_FORMULA
 } cell_type;
 
+enum {
+    ERR_NONE,
+    ERR_DIV0,
+    ERR_REF,
+    ERR_VALUE,
+    ERR_CYCLE,
+    ERR_PARSE
+};
+
 typedef struct {
     double value;   /* number, or result of a formula */
     char *src;      /* what the user typed; NULL when empty */
     cell_type type;
+    int err;        /* ERR_* code for a formula result */
 } Cell;
 
 static Cell grid[MAX_ROWS][MAX_COLS];
@@ -46,6 +56,18 @@ static int ci_equal(const char *a, const char *b)
         b++;
     }
     return *a == *b;
+}
+
+static const char *err_name(int err)
+{
+    switch (err) {
+    case ERR_DIV0:  return "#DIV/0!";
+    case ERR_REF:   return "#REF!";
+    case ERR_VALUE: return "#VALUE!";
+    case ERR_CYCLE: return "#CYCLE!";
+    case ERR_PARSE: return "#PARSE!";
+    default:        return "";
+    }
 }
 
 /* Write the letters of a column (0 = A) into buf, which holds 3 chars. */
@@ -141,6 +163,7 @@ static int sheet_set(int row, int col, const char *text)
     cell->src = copy;
     cell->type = type;
     cell->value = value;
+    cell->err = ERR_NONE;
     if (type != CELL_EMPTY) {
         if (row >= used_rows)
             used_rows = row + 1;
@@ -171,6 +194,7 @@ static void sheet_clear(void)
             cell->src = NULL;
             cell->type = CELL_EMPTY;
             cell->value = 0.0;
+            cell->err = ERR_NONE;
         }
     }
     used_rows = 0;
