@@ -587,6 +587,19 @@ static void print_grid(void)
     }
 }
 
+static void print_help(void)
+{
+    printf("Commands:\n");
+    printf("  A1 <input>    set a cell: a number, text, or =formula\n");
+    printf("  A1            clear a cell\n");
+    printf("  show A1       show the input and value of a cell\n");
+    printf("  goto B10      move the view so B10 is at the top left\n");
+    printf("  print         print the grid again\n");
+    printf("  help, quit\n");
+    printf("Formulas: + - * / ( ) and SUM, AVG, MIN, MAX over a range,\n");
+    printf("  for example =A1*2 or =SUM(A1:A10)\n");
+}
+
 /* Cut leading and trailing white space; returns the new start. */
 static char *trim(char *s)
 {
@@ -689,6 +702,8 @@ int main(void)
 
         if (ci_equal(cmd, "quit") || ci_equal(cmd, "exit")) {
             break;
+        } else if (ci_equal(cmd, "help")) {
+            print_help();
         } else if (ci_equal(cmd, "print")) {
             print_grid();
         } else if (ci_equal(cmd, "show")) {
