@@ -546,6 +546,62 @@ static void sheet_format(int row, int col, char *buf, int width)
     buf[width] = '\0';
 }
 
+/* ---- CSV ------------------------------------------------------------- */
+
+static void write_field(FILE *f, const char *s)
+{
+    const char *q;
+
+    if (!strpbrk(s, ",\"\r\n") && s[0] != ' ' && s[0] != '\t') {
+        fputs(s, f);
+        return;
+    }
+    fputc('"', f);
+    for (q = s; *q; q++) {
+        if (*q == '"')
+            fputc('"', f);
+        fputc(*q, f);
+    }
+    fputc('"', f);
+}
+
+/* Save the raw input of every cell. Returns 0 on success, 1 on failure. */
+static int sheet_save(const char *path)
+{
+    FILE *f;
+    int r, c;
+    int last_row = -1;
+    int last_col = -1;
+    int failed;
+
+    for (r = 0; r < used_rows; r++) {
+        for (c = 0; c < used_cols; c++) {
+            if (grid[r][c].type != CELL_EMPTY) {
+                last_row = r;
+                if (c > last_col)
+                    last_col = c;
+            }
+        }
+    }
+
+    f = fopen(path, "w");
+    if (!f)
+        return 1;
+    for (r = 0; r <= last_row; r++) {
+        for (c = 0; c <= last_col; c++) {
+            if (c > 0)
+                fputc(',', f);
+            if (grid[r][c].src)
+                write_field(f, grid[r][c].src);
+        }
+        fputc('\n', f);
+    }
+    failed = ferror(f);
+    if (fclose(f) != 0)
+        failed = 1;
+    return failed ? 1 : 0;
+}
+
 /* ====================================================================== */
 /* FRONT END: command prompt                                              */
 /* ====================================================================== */
@@ -595,6 +651,7 @@ static void print_help(void)
     printf("  show A1       show the input and value of a cell\n");
     printf("  goto B10      move the view so B10 is at the top left\n");
     printf("  print         print the grid again\n");
+    printf("  save <file>   save the sheet as CSV\n");
     printf("  help, quit\n");
     printf("Formulas: + - * / ( ) and SUM, AVG, MIN, MAX over a range,\n");
     printf("  for example =A1*2 or =SUM(A1:A10)\n");
@@ -715,6 +772,13 @@ int main(void)
                 view_col = col;
                 print_grid();
             }
+        } else if (ci_equal(cmd, "save")) {
+            if (*arg == '\0')
+                printf("Usage: save <file>\n");
+            else if (sheet_save(arg) != 0)
+                printf("Could not write %s\n", arg);
+            else
+                printf("Saved %s\n", arg);
         } else {
             printf("Unknown command. Type help for the list.\n");
         }
