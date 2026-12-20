@@ -25,6 +25,27 @@ typedef struct {
 
 static Cell grid[MAX_ROWS][MAX_COLS];
 
+/* ---- small helpers --------------------------------------------------- */
+
+static char *dup_str(const char *s)
+{
+    char *copy = (char *)malloc(strlen(s) + 1);
+    if (copy)
+        strcpy(copy, s);
+    return copy;
+}
+
+static int ci_equal(const char *a, const char *b)
+{
+    while (*a && *b) {
+        if (toupper((unsigned char)*a) != toupper((unsigned char)*b))
+            return 0;
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
 int main(void)
 {
     printf("cells\n");
