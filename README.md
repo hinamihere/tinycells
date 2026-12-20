@@ -1,6 +1,6 @@
 # tinycells
 
-tinycells is a small spreadsheet for the command prompt. It is written in strict C89 and the whole program is one file, `main.c`. The program it builds is called `cells`.
+tinycells is a small spreadsheet for the command prompt. It is written in strict C89 and has three source files. The program it builds is called `cells`.
 
 You type one command per line. A cell holds a number, text or a formula.
 
@@ -9,7 +9,7 @@ You type one command per line. A cell holds a number, text or a formula.
 You need a C compiler. With gcc:
 
 ```
-gcc -std=c89 -pedantic -Wall -o cells main.c
+gcc -std=c89 -pedantic -Wall -o cells main.c cells.c
 ```
 
 The code uses only the C89 standard library. It has been built and tested with gcc from MinGW on Windows.
@@ -105,11 +105,36 @@ A formula that uses a cell with an error shows the same error.
 
 ## Code layout
 
-`main.c` has two parts, marked by comment banners.
+| File | Contents |
+|---|---|
+| `cells.c` | The engine. It stores the cells, calculates formulas, and reads and writes CSV files. |
+| `cells.h` | The types and functions of the engine that other files can use. Each one has a comment that explains it. |
+| `main.c` | The command prompt. |
 
-The engine stores the cells, calculates formulas and reads and writes CSV. It never prints and never reads input. Its functions are `sheet_set`, `sheet_get`, `sheet_format`, `sheet_save`, `sheet_load` and `sheet_clear`.
+The engine never prints and never reads input. `main.c` is the only file that uses standard input and standard output.
 
-The front end is the command prompt. It is the only code that uses standard input and standard output. A graphical interface could replace it and call the same engine functions.
+## Using the engine in another program
+
+Another program can use the engine without the command prompt. Add `cells.c` and `cells.h` to the program and include `cells.h`. This example sets two cells and prints the result of a formula:
+
+```c
+#include <stdio.h>
+#include "cells.h"
+
+int main(void)
+{
+    char text[32];
+
+    sheet_set(0, 0, "2");        /* A1 */
+    sheet_set(1, 0, "=A1*21");   /* A2 */
+    sheet_format(1, 0, text, 31);
+    printf("%s\n", text);        /* prints 42 */
+    sheet_clear();
+    return 0;
+}
+```
+
+Rows and columns are counted from 0, so A1 is row 0, column 0.
 
 ## License
 
