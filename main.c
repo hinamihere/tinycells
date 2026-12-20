@@ -33,9 +33,16 @@ typedef struct {
     int err;        /* ERR_* code for a formula result */
 } Cell;
 
+typedef struct {
+    const char *p;  /* current position in the formula text */
+    int err;        /* first error found, or ERR_NONE */
+} Parser;
+
 static Cell grid[MAX_ROWS][MAX_COLS];
 static int used_rows;           /* rows 0..used_rows-1 may hold data */
 static int used_cols;
+
+static double parse_expr(Parser *ps);
 
 /* ---- small helpers --------------------------------------------------- */
 
@@ -199,6 +206,99 @@ static void sheet_clear(void)
     }
     used_rows = 0;
     used_cols = 0;
+}
+
+/* ---- formula evaluator ----------------------------------------------- */
+
+static void set_err(Parser *ps, int err)
+{
+    if (!ps->err)
+        ps->err = err;
+}
+
+static void skip_ws(Parser *ps)
+{
+    while (*ps->p == ' ' || *ps->p == '\t')
+        ps->p++;
+}
+
+static double parse_factor(Parser *ps)
+{
+    char *end;
+    double value = 0.0;
+
+    skip_ws(ps);
+    if (ps->err)
+        return 0.0;
+
+    if (*ps->p == '-' || *ps->p == '+' || *ps->p == '(') {
+        char op = *ps->p++;
+        if (op == '(') {
+            value = parse_expr(ps);
+            skip_ws(ps);
+            if (*ps->p == ')')
+                ps->p++;
+            else
+                set_err(ps, ERR_PARSE);
+        } else {
+            value = parse_factor(ps);
+            if (op == '-')
+                value = -value;
+        }
+        return value;
+    }
+
+    if (isdigit((unsigned char)*ps->p) || *ps->p == '.') {
+        value = strtod(ps->p, &end);
+        if (end == ps->p)
+            set_err(ps, ERR_PARSE);
+        ps->p = end;
+        return value;
+    }
+
+    set_err(ps, ERR_PARSE);
+    return 0.0;
+}
+
+static double parse_term(Parser *ps)
+{
+    double value = parse_factor(ps);
+    double rhs;
+    char op;
+
+    for (;;) {
+        skip_ws(ps);
+        op = *ps->p;
+        if (op != '*' && op != '/')
+            return value;
+        ps->p++;
+        rhs = parse_factor(ps);
+        if (op == '*') {
+            value *= rhs;
+        } else {
+            value /= rhs;
+        }
+    }
+}
+
+static double parse_expr(Parser *ps)
+{
+    double value = parse_term(ps);
+    double rhs;
+    char op;
+
+    for (;;) {
+        skip_ws(ps);
+        op = *ps->p;
+        if (op != '+' && op != '-')
+            return value;
+        ps->p++;
+        rhs = parse_term(ps);
+        if (op == '+')
+            value += rhs;
+        else
+            value -= rhs;
+    }
 }
 
 int main(void)
