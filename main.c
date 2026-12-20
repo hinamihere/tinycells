@@ -505,6 +505,42 @@ static void recalc_all(void)
     }
 }
 
+/* ---- display text ---------------------------------------------------- */
+
+/*
+ * Write what a cell shows into buf, using at most `width` characters
+ * (buf must hold width + 1, and width must be under 64).
+ * Numbers lose precision to fit; if they still do not fit, buf is "####".
+ */
+static void sheet_format(int row, int col, char *buf, int width)
+{
+    const Cell *cell = sheet_get(row, col);
+    char tmp[64];
+    int prec;
+
+    buf[0] = '\0';
+    if (!cell || cell->type == CELL_EMPTY)
+        return;
+    if (cell->type == CELL_TEXT) {
+        strncat(buf, cell->src, (size_t)width);
+        return;
+    }
+    if (cell->err) {
+        strncat(buf, err_name(cell->err), (size_t)width);
+        return;
+    }
+    /* C89 has no snprintf: format into a big buffer, then check the size */
+    for (prec = 10; prec >= 1; prec--) {
+        sprintf(tmp, "%.*g", prec, cell->value);
+        if ((int)strlen(tmp) <= width) {
+            strcpy(buf, tmp);
+            return;
+        }
+    }
+    memset(buf, '#', (size_t)width);
+    buf[width] = '\0';
+}
+
 int main(void)
 {
     printf("cells\n");
