@@ -7,8 +7,13 @@
 #include <string.h>
 #include <ctype.h>
 
+/* ====================================================================== */
+/* ENGINE                                                                 */
+/* ====================================================================== */
+
 #define MAX_ROWS  1024
 #define MAX_COLS  512   /* columns A..SR */
+#define MAX_SRC   1024  /* longest cell input read from a file or prompt */
 
 typedef enum {
     CELL_EMPTY,
@@ -541,8 +546,145 @@ static void sheet_format(int row, int col, char *buf, int width)
     buf[width] = '\0';
 }
 
+/* ====================================================================== */
+/* FRONT END: command prompt                                              */
+/* ====================================================================== */
+
+#define VIEW_ROWS 20
+#define VIEW_COLS 8
+#define CELL_W    10
+#define LINE_LEN  (MAX_SRC + 64)
+
+static int view_row;    /* top-left cell of the visible window */
+static int view_col;
+
+static void print_grid(void)
+{
+    char text[CELL_W + 1];
+    char name[3];
+    const Cell *cell;
+    int r, c, pad;
+
+    printf("\n     ");
+    for (c = view_col; c < view_col + VIEW_COLS && c < MAX_COLS; c++) {
+        col_name(c, name);
+        pad = (CELL_W - (int)strlen(name)) / 2;
+        printf("|%*s%-*s", pad, "", CELL_W - pad, name);
+    }
+    printf("|\n");
+
+    for (r = view_row; r < view_row + VIEW_ROWS && r < MAX_ROWS; r++) {
+        printf("%4d ", r + 1);
+        for (c = view_col; c < view_col + VIEW_COLS && c < MAX_COLS; c++) {
+            cell = sheet_get(r, c);
+            sheet_format(r, c, text, CELL_W);
+            if (cell->type == CELL_TEXT)
+                printf("|%-*s", CELL_W, text);
+            else
+                printf("|%*s", CELL_W, text);
+        }
+        printf("|\n");
+    }
+}
+
+/* Cut leading and trailing white space; returns the new start. */
+static char *trim(char *s)
+{
+    char *end;
+
+    while (isspace((unsigned char)*s))
+        s++;
+    end = s + strlen(s);
+    while (end > s && isspace((unsigned char)end[-1]))
+        end--;
+    *end = '\0';
+    return s;
+}
+
+/* Read a command argument that must be exactly one cell reference. */
+static int ref_arg(const char *arg, int *row, int *col)
+{
+    const char *p = arg;
+    int kind = parse_ref(&p, row, col);
+
+    if (kind == 0 || *p != '\0') {
+        printf("Expected a cell such as A1.\n");
+        return 0;
+    }
+    if (kind < 0) {
+        printf("That cell is outside the grid (A1 to SR%d).\n", MAX_ROWS);
+        return 0;
+    }
+    return 1;
+}
+
 int main(void)
 {
-    printf("cells\n");
+    char line[LINE_LEN];
+    char *cmd, *arg;
+    const char *p;
+    int row, col, kind, ch;
+    size_t len;
+
+    printf("cells - type help for commands\n");
+    print_grid();
+
+    for (;;) {
+        printf("> ");
+        fflush(stdout);
+        if (!fgets(line, (int)sizeof(line), stdin))
+            break;
+        len = strlen(line);
+        if (len == sizeof(line) - 1 && line[len - 1] != '\n') {
+            do {
+                ch = getchar();
+            } while (ch != '\n' && ch != EOF);
+            printf("That line is too long.\n");
+            continue;
+        }
+
+        /* split into the first word and the rest */
+        cmd = trim(line);
+        if (*cmd == '\0')
+            continue;
+        arg = cmd;
+        while (*arg && !isspace((unsigned char)*arg))
+            arg++;
+        if (*arg) {
+            *arg++ = '\0';
+            while (isspace((unsigned char)*arg))
+                arg++;
+        }
+
+        /* "A1 <input>" sets a cell */
+        p = cmd;
+        kind = parse_ref(&p, &row, &col);
+        if (kind != 0 && *p == '\0') {
+            if (kind < 0)
+                printf("That cell is outside the grid (A1 to SR%d).\n",
+                       MAX_ROWS);
+            else if (sheet_set(row, col, arg) != 0)
+                printf("Out of memory.\n");
+            else
+                print_grid();
+            continue;
+        }
+
+        if (ci_equal(cmd, "quit") || ci_equal(cmd, "exit")) {
+            break;
+        } else if (ci_equal(cmd, "print")) {
+            print_grid();
+        } else if (ci_equal(cmd, "goto")) {
+            if (ref_arg(arg, &row, &col)) {
+                view_row = row;
+                view_col = col;
+                print_grid();
+            }
+        } else {
+            printf("Unknown command. Type help for the list.\n");
+        }
+    }
+
+    sheet_clear();
     return 0;
 }
