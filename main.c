@@ -339,6 +339,8 @@ static double parse_term(Parser *ps)
         rhs = parse_factor(ps);
         if (op == '*') {
             value *= rhs;
+        } else if (rhs == 0.0) {
+            set_err(ps, ERR_DIV0);
         } else {
             value /= rhs;
         }
