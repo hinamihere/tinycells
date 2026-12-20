@@ -618,6 +618,23 @@ static int ref_arg(const char *arg, int *row, int *col)
     return 1;
 }
 
+static void show_cell(int row, int col)
+{
+    const Cell *cell = sheet_get(row, col);
+    char text[40];
+    char name[3];
+
+    col_name(col, name);
+    if (cell->type == CELL_EMPTY) {
+        printf("%s%d is empty\n", name, row + 1);
+        return;
+    }
+    sheet_format(row, col, text, (int)sizeof(text) - 1);
+    printf("%s%d input: %s\n", name, row + 1, cell->src);
+    if (cell->type == CELL_FORMULA)
+        printf("%s%d value: %s\n", name, row + 1, text);
+}
+
 int main(void)
 {
     char line[LINE_LEN];
@@ -674,6 +691,9 @@ int main(void)
             break;
         } else if (ci_equal(cmd, "print")) {
             print_grid();
+        } else if (ci_equal(cmd, "show")) {
+            if (ref_arg(arg, &row, &col))
+                show_cell(row, col);
         } else if (ci_equal(cmd, "goto")) {
             if (ref_arg(arg, &row, &col)) {
                 view_row = row;
