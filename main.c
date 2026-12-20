@@ -236,6 +236,8 @@ static int eval_formula(int row, int col)
 
     if (cell->state == 2)
         return cell->err;
+    if (cell->state == 1)
+        return ERR_CYCLE;
 
     cell->state = 1;
     ps.p = cell->src + 1;   /* skip the '=' */
