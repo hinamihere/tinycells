@@ -1,5 +1,5 @@
 /*
- * cells - a small spreadsheet in strict C89.
+ * cells is a small spreadsheet in strict C89.
  */
 
 #include <stdio.h>
@@ -12,9 +12,9 @@
 /* ====================================================================== */
 
 #define MAX_ROWS  1024
-#define MAX_COLS  512   /* columns A..SR */
-#define MAX_SRC   1024  /* longest cell input read from a file or prompt */
-#define MAX_DEPTH 1000  /* limit on nested evaluation, protects the stack */
+#define MAX_COLS  512   /* the columns are named A to SR */
+#define MAX_SRC   1024  /* longest cell input read from a file or the prompt */
+#define MAX_DEPTH 1000  /* deepest nesting allowed, so the stack cannot overflow */
 
 typedef enum {
     CELL_EMPTY,
@@ -34,23 +34,23 @@ enum {
 };
 
 typedef struct {
-    double value;   /* number, or result of a formula */
-    char *src;      /* what the user typed; NULL when empty */
+    double value;   /* the number, or the result of the formula */
+    char *src;      /* what the user typed, or NULL when the cell is empty */
     cell_type type;
-    int err;        /* ERR_* code for a formula result */
+    int err;        /* ERR_* code of the formula result */
     int state;      /* formula evaluation: 0 = not done, 1 = running, 2 = done */
 } Cell;
 
 typedef struct {
-    const char *p;  /* current position in the formula text */
-    int err;        /* first error found, or ERR_NONE */
+    const char *p;  /* the current position in the formula text */
+    int err;        /* the first error found, or ERR_NONE */
 } Parser;
 
 static Cell grid[MAX_ROWS][MAX_COLS];
-static int used_rows;           /* rows 0..used_rows-1 may hold data */
-static int used_cols;
-static int recalc_suspended;    /* set while loading a file */
-static int depth;               /* current evaluation nesting */
+static int used_rows;           /* only rows 0 to used_rows - 1 can hold data */
+static int used_cols;           /* only columns 0 to used_cols - 1 can hold data */
+static int recalc_suspended;    /* set to 1 while a file is loading */
+static int depth;               /* how deeply evaluation is nested right now */
 
 static void recalc_all(void);
 static double parse_expr(Parser *ps);
@@ -89,7 +89,7 @@ static const char *err_name(int err)
     }
 }
 
-/* Write the letters of a column (0 = A) into buf, which holds 3 chars. */
+/* Write the letters of a column into buf. Column 0 is A. buf holds 3 chars. */
 static void col_name(int col, char *buf)
 {
     if (col < 26) {
@@ -104,9 +104,11 @@ static void col_name(int col, char *buf)
 
 /*
  * Read a cell reference such as "B12" at *pp.
- * Returns 0 if the text is not a reference (nothing is consumed),
- * 1 if it is a valid one (row and col are set, zero-based),
- * -1 if it is a reference to a cell outside the grid.
+ * Returns 0 if the text is not a reference. *pp does not move.
+ * Returns 1 if the reference is valid. row and col are set, counted from 0,
+ * and *pp moves past the reference.
+ * Returns -1 if the reference names a cell outside the grid. *pp moves past
+ * the reference.
  */
 static int parse_ref(const char **pp, int *row, int *col)
 {
@@ -154,8 +156,9 @@ static int is_number(const char *s, double *value)
 
 /*
  * Set a cell from raw input. Empty or NULL text clears the cell.
- * Returns 0 on success, 1 if the cell is outside the grid,
- * 2 if memory ran out (the cell is left unchanged).
+ * Returns 0 on success.
+ * Returns 1 if the cell is outside the grid.
+ * Returns 2 if memory ran out. The cell keeps its old contents.
  */
 static int sheet_set(int row, int col, const char *text)
 {
@@ -294,7 +297,7 @@ static double ref_value(Parser *ps, int row, int col)
         }
         return cell->value;
     default:
-        return 0.0;     /* empty counts as 0 */
+        return 0.0;     /* an empty cell counts as 0 */
     }
 }
 
@@ -312,7 +315,7 @@ static int parse_cell(Parser *ps, int *row, int *col)
     return kind == 1;
 }
 
-/* SUM, AVG, MIN, MAX. ps->p is at the '(' after the name. */
+/* Evaluate SUM, AVG, MIN or MAX. ps->p is at the '(' after the name. */
 static double range_func(Parser *ps, const char *name)
 {
     enum { FN_SUM, FN_AVG, FN_MIN, FN_MAX };
@@ -334,7 +337,7 @@ static double range_func(Parser *ps, const char *name)
         return 0.0;
     }
 
-    ps->p++;    /* '(' */
+    ps->p++;    /* skip the '(' */
     if (!parse_cell(ps, &r1, &c1))
         return 0.0;
     r2 = r1;
@@ -354,7 +357,7 @@ static double range_func(Parser *ps, const char *name)
 
     if (r1 > r2) { tmp = r1; r1 = r2; r2 = tmp; }
     if (c1 > c2) { tmp = c1; c1 = c2; c2 = tmp; }
-    /* cells beyond the used area are empty, so there is no need to visit */
+    /* cells beyond the used area are empty, so the loop skips them */
     if (r2 >= used_rows) r2 = used_rows - 1;
     if (c2 >= used_cols) c2 = used_cols - 1;
 
@@ -510,10 +513,10 @@ static double parse_expr(Parser *ps)
 /*
  * Evaluate every formula again.
  *
- * A very long chain of references can hit MAX_DEPTH. The cells at the far
- * end of the chain still get their values, so the cells that failed are
- * tried again, and each pass reaches MAX_DEPTH cells further. The loop
- * stops when a pass fixes nothing.
+ * A chain of references longer than MAX_DEPTH cells fails with ERR_DEPTH
+ * on the first pass. The cells at the far end of the chain still get their
+ * values. The loop then evaluates the failed cells again, and each pass
+ * reaches MAX_DEPTH cells further. The loop stops when a pass fixes nothing.
  */
 static void recalc_all(void)
 {
@@ -554,9 +557,10 @@ static void recalc_all(void)
 /* ---- display text ---------------------------------------------------- */
 
 /*
- * Write what a cell shows into buf, using at most `width` characters
- * (buf must hold width + 1, and width must be under 64).
- * Numbers lose precision to fit; if they still do not fit, buf is "####".
+ * Write what a cell shows into buf, using at most `width` characters.
+ * buf must hold width + 1 chars, and width must be under 64.
+ * A number is rounded to fewer digits until it fits. If it still does not
+ * fit, buf is filled with '#'.
  */
 static void sheet_format(int row, int col, char *buf, int width)
 {
@@ -575,7 +579,7 @@ static void sheet_format(int row, int col, char *buf, int width)
         strncat(buf, err_name(cell->err), (size_t)width);
         return;
     }
-    /* C89 has no snprintf: format into a big buffer, then check the size */
+    /* C89 has no snprintf, so format into a big buffer and check the length */
     for (prec = 10; prec >= 1; prec--) {
         sprintf(tmp, "%.*g", prec, cell->value);
         if ((int)strlen(tmp) <= width) {
@@ -645,11 +649,11 @@ static int sheet_save(const char *path)
 
 /*
  * Replace the sheet with the contents of a CSV file.
- * Returns 0 on success,
- * 1 if the file could not be opened (the sheet is left unchanged),
- * 2 if it loaded but some data did not fit (too many rows or columns,
- *   or a field longer than MAX_SRC) and was dropped,
- * 3 if memory ran out part way through.
+ * Returns 0 on success.
+ * Returns 1 if the file could not be opened. The sheet is unchanged.
+ * Returns 2 if the file loaded but some data was dropped. That happens when
+ * the file has too many rows or columns, or a field longer than MAX_SRC.
+ * Returns 3 if memory ran out part way through.
  */
 static int sheet_load(const char *path)
 {
@@ -790,7 +794,7 @@ static void print_help(void)
     printf("  for example =A1*2 or =SUM(A1:A10)\n");
 }
 
-/* Cut leading and trailing white space; returns the new start. */
+/* Cut leading and trailing white space. Returns the new start of s. */
 static char *trim(char *s)
 {
     char *end;
