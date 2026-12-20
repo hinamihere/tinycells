@@ -14,6 +14,7 @@
 #define MAX_ROWS  1024
 #define MAX_COLS  512   /* columns A..SR */
 #define MAX_SRC   1024  /* longest cell input read from a file or prompt */
+#define MAX_DEPTH 1000  /* limit on nested evaluation, protects the stack */
 
 typedef enum {
     CELL_EMPTY,
@@ -28,7 +29,8 @@ enum {
     ERR_REF,
     ERR_VALUE,
     ERR_CYCLE,
-    ERR_PARSE
+    ERR_PARSE,
+    ERR_DEPTH
 };
 
 typedef struct {
@@ -48,6 +50,7 @@ static Cell grid[MAX_ROWS][MAX_COLS];
 static int used_rows;           /* rows 0..used_rows-1 may hold data */
 static int used_cols;
 static int recalc_suspended;    /* set while loading a file */
+static int depth;               /* current evaluation nesting */
 
 static void recalc_all(void);
 static double parse_expr(Parser *ps);
@@ -81,6 +84,7 @@ static const char *err_name(int err)
     case ERR_VALUE: return "#VALUE!";
     case ERR_CYCLE: return "#CYCLE!";
     case ERR_PARSE: return "#PARSE!";
+    case ERR_DEPTH: return "#DEPTH!";
     default:        return "";
     }
 }
@@ -251,14 +255,18 @@ static int eval_formula(int row, int col)
         return cell->err;
     if (cell->state == 1)
         return ERR_CYCLE;
+    if (depth >= MAX_DEPTH)
+        return ERR_DEPTH;
 
     cell->state = 1;
+    depth++;
     ps.p = cell->src + 1;   /* skip the '=' */
     ps.err = ERR_NONE;
     value = parse_expr(&ps);
     skip_ws(&ps);
     if (*ps.p != '\0')
         set_err(&ps, ERR_PARSE);
+    depth--;
 
     cell->err = ps.err;
     cell->value = ps.err ? 0.0 : value;
@@ -398,6 +406,11 @@ static double parse_factor(Parser *ps)
 
     if (*ps->p == '-' || *ps->p == '+' || *ps->p == '(') {
         char op = *ps->p++;
+        if (depth >= MAX_DEPTH) {
+            set_err(ps, ERR_DEPTH);
+            return 0.0;
+        }
+        depth++;
         if (op == '(') {
             value = parse_expr(ps);
             skip_ws(ps);
@@ -410,6 +423,7 @@ static double parse_factor(Parser *ps)
             if (op == '-')
                 value = -value;
         }
+        depth--;
         return value;
     }
 
@@ -493,10 +507,19 @@ static double parse_expr(Parser *ps)
     }
 }
 
-/* Evaluate every formula again. */
+/*
+ * Evaluate every formula again.
+ *
+ * A very long chain of references can hit MAX_DEPTH. The cells at the far
+ * end of the chain still get their values, so the cells that failed are
+ * tried again, and each pass reaches MAX_DEPTH cells further. The loop
+ * stops when a pass fixes nothing.
+ */
 static void recalc_all(void)
 {
     int r, c;
+    long too_deep;
+    long last_too_deep = -1;
 
     for (r = 0; r < used_rows; r++) {
         for (c = 0; c < used_cols; c++) {
@@ -504,10 +527,26 @@ static void recalc_all(void)
                 grid[r][c].state = 0;
         }
     }
-    for (r = 0; r < used_rows; r++) {
-        for (c = 0; c < used_cols; c++) {
-            if (grid[r][c].type == CELL_FORMULA)
-                eval_formula(r, c);
+    for (;;) {
+        depth = 0;
+        too_deep = 0;
+        for (r = 0; r < used_rows; r++) {
+            for (c = 0; c < used_cols; c++) {
+                if (grid[r][c].type != CELL_FORMULA)
+                    continue;
+                if (eval_formula(r, c) == ERR_DEPTH)
+                    too_deep++;
+            }
+        }
+        if (too_deep == 0 || too_deep == last_too_deep)
+            return;
+        last_too_deep = too_deep;
+        for (r = 0; r < used_rows; r++) {
+            for (c = 0; c < used_cols; c++) {
+                if (grid[r][c].type == CELL_FORMULA
+                        && grid[r][c].err == ERR_DEPTH)
+                    grid[r][c].state = 0;
+            }
         }
     }
 }
