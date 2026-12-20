@@ -47,6 +47,7 @@ typedef struct {
 static Cell grid[MAX_ROWS][MAX_COLS];
 static int used_rows;           /* rows 0..used_rows-1 may hold data */
 static int used_cols;
+static int recalc_suspended;    /* set while loading a file */
 
 static void recalc_all(void);
 static double parse_expr(Parser *ps);
@@ -185,7 +186,8 @@ static int sheet_set(int row, int col, const char *text)
         if (col >= used_cols)
             used_cols = col + 1;
     }
-    recalc_all();
+    if (!recalc_suspended)
+        recalc_all();
     return 0;
 }
 
@@ -602,6 +604,97 @@ static int sheet_save(const char *path)
     return failed ? 1 : 0;
 }
 
+/*
+ * Replace the sheet with the contents of a CSV file.
+ * Returns 0 on success,
+ * 1 if the file could not be opened (the sheet is left unchanged),
+ * 2 if it loaded but some data did not fit (too many rows or columns,
+ *   or a field longer than MAX_SRC) and was dropped,
+ * 3 if memory ran out part way through.
+ */
+static int sheet_load(const char *path)
+{
+    FILE *f;
+    char field[MAX_SRC];
+    int len = 0;
+    int row = 0;
+    int col = 0;
+    int in_quotes = 0;
+    int result = 0;
+    int ch, next, end_of_field;
+
+    f = fopen(path, "r");
+    if (!f)
+        return 1;
+    sheet_clear();
+    recalc_suspended = 1;
+
+    /* skip a UTF-8 byte order mark, which Excel writes */
+    ch = fgetc(f);
+    if (ch == 0xEF) {
+        fgetc(f);
+        fgetc(f);
+    } else if (ch != EOF) {
+        ungetc(ch, f);
+    }
+
+    for (;;) {
+        ch = fgetc(f);
+        end_of_field = 0;
+        if (in_quotes) {
+            if (ch == EOF) {
+                end_of_field = 1;
+            } else if (ch == '"') {
+                next = fgetc(f);
+                if (next != '"') {
+                    in_quotes = 0;
+                    if (next != EOF)
+                        ungetc(next, f);
+                    continue;
+                }
+            }
+        } else if (ch == '"' && len == 0) {
+            in_quotes = 1;
+            continue;
+        } else if (ch == '\r') {
+            continue;
+        } else if (ch == ',' || ch == '\n' || ch == EOF) {
+            end_of_field = 1;
+        }
+
+        if (!end_of_field) {
+            if (len < MAX_SRC - 1)
+                field[len++] = (char)ch;
+            else
+                result = 2;
+            continue;
+        }
+
+        field[len] = '\0';
+        if (len > 0) {
+            switch (sheet_set(row, col, field)) {
+            case 1: result = 2; break;
+            case 2: result = 3; break;
+            default: break;
+            }
+        }
+        len = 0;
+        if (ch == ',') {
+            col++;
+        } else {
+            row++;
+            col = 0;
+        }
+        if (ch == EOF || result == 3)
+            break;
+    }
+
+    fclose(f);
+    recalc_suspended = 0;
+    recalc_all();
+    return result;
+}
+
 /* ====================================================================== */
 /* FRONT END: command prompt                                              */
 /* ====================================================================== */
@@ -652,6 +745,7 @@ static void print_help(void)
     printf("  goto B10      move the view so B10 is at the top left\n");
     printf("  print         print the grid again\n");
     printf("  save <file>   save the sheet as CSV\n");
+    printf("  load <file>   load a sheet from CSV\n");
     printf("  help, quit\n");
     printf("Formulas: + - * / ( ) and SUM, AVG, MIN, MAX over a range,\n");
     printf("  for example =A1*2 or =SUM(A1:A10)\n");
@@ -779,6 +873,32 @@ int main(void)
                 printf("Could not write %s\n", arg);
             else
                 printf("Saved %s\n", arg);
+        } else if (ci_equal(cmd, "load")) {
+            if (*arg == '\0') {
+                printf("Usage: load <file>\n");
+                continue;
+            }
+            switch (sheet_load(arg)) {
+            case 0:
+                view_row = 0;
+                view_col = 0;
+                print_grid();
+                break;
+            case 1:
+                printf("Could not open %s\n", arg);
+                break;
+            case 2:
+                view_row = 0;
+                view_col = 0;
+                print_grid();
+                printf("Loaded %s, but some data did not fit ", arg);
+                printf("and was dropped.\n");
+                break;
+            default:
+                print_grid();
+                printf("Out of memory while loading %s\n", arg);
+                break;
+            }
         } else {
             printf("Unknown command. Type help for the list.\n");
         }
