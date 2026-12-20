@@ -43,6 +43,7 @@ static Cell grid[MAX_ROWS][MAX_COLS];
 static int used_rows;           /* rows 0..used_rows-1 may hold data */
 static int used_cols;
 
+static void recalc_all(void);
 static double parse_expr(Parser *ps);
 
 /* ---- small helpers --------------------------------------------------- */
@@ -179,6 +180,7 @@ static int sheet_set(int row, int col, const char *text)
         if (col >= used_cols)
             used_cols = col + 1;
     }
+    recalc_all();
     return 0;
 }
 
@@ -360,6 +362,25 @@ static double parse_expr(Parser *ps)
             value += rhs;
         else
             value -= rhs;
+    }
+}
+
+/* Evaluate every formula again. */
+static void recalc_all(void)
+{
+    int r, c;
+
+    for (r = 0; r < used_rows; r++) {
+        for (c = 0; c < used_cols; c++) {
+            if (grid[r][c].type == CELL_FORMULA)
+                grid[r][c].state = 0;
+        }
+    }
+    for (r = 0; r < used_rows; r++) {
+        for (c = 0; c < used_cols; c++) {
+            if (grid[r][c].type == CELL_FORMULA)
+                eval_formula(r, c);
+        }
     }
 }
 
