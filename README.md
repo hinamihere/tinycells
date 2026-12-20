@@ -110,3 +110,7 @@ A formula that uses a cell with an error shows the same error.
 The engine stores the cells, calculates formulas and reads and writes CSV. It never prints and never reads input. Its functions are `sheet_set`, `sheet_get`, `sheet_format`, `sheet_save`, `sheet_load` and `sheet_clear`.
 
 The front end is the command prompt. It is the only code that uses standard input and standard output. A graphical interface could replace it and call the same engine functions.
+
+## License
+
+tinycells is released under the MIT No Attribution license, also called MIT-0. You can use, change and share the code without giving credit. The full text is in `LICENSE`.
