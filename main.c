@@ -214,6 +214,12 @@ static void sheet_clear(void)
 }
 
 /* ---- formula evaluator ----------------------------------------------- */
+/*
+ * expr   := term   (('+' | '-') term)*
+ * term   := factor (('*' | '/') factor)*
+ * factor := NUMBER | REF | FUNC '(' REF [':' REF] ')' | '(' expr ')'
+ *         | ('-' | '+') factor
+ */
 
 static void set_err(Parser *ps, int err)
 {
